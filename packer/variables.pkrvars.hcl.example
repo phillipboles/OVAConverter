@@ -1,0 +1,204 @@
+# ========================================================================================
+# OVA Converter - Packer Variables Example
+# ========================================================================================
+# Copy this file to variables.pkrvars.hcl and fill in your values
+#
+# Usage:
+#   packer build -var-file=variables.pkrvars.hcl ova-to-oci.pkr.hcl
+#
+# ========================================================================================
+
+# ========================================================================================
+# OCI Authentication
+# ========================================================================================
+# Option 1: Use OCI config file (recommended)
+# Leave these empty to use ~/.oci/config with DEFAULT profile
+
+oci_config_file = "~/.oci/config"
+oci_profile     = "DEFAULT"
+
+# Option 2: Direct credentials (override config file)
+# Uncomment and fill these to use direct credentials
+
+# oci_tenancy_ocid     = "ocid1.tenancy.oc1..aaaaaaaaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# oci_user_ocid        = "ocid1.user.oc1..aaaaaaaaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# oci_fingerprint      = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"
+# oci_key_file         = "~/.oci/oci_api_key.pem"
+
+# ========================================================================================
+# OCI Target Configuration
+# ========================================================================================
+
+# Region where the image will be created
+oci_region = "us-ashburn-1"
+
+# Compartment where the image will be stored
+oci_compartment_ocid = "ocid1.compartment.oc1..aaaaaaaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+# ========================================================================================
+# Networking Configuration (OPTIONAL if using isolated build mode)
+# ========================================================================================
+# If you use convert-ova-isolated.sh, these are created automatically.
+# Only fill these in if using convert-ova.sh directly with existing infrastructure.
+
+# Subnet for temporary build instance (must have internet access for hardening)
+# Leave empty if using convert-ova-isolated.sh (it creates its own subnet)
+oci_subnet_ocid = ""
+
+# Availability domain for build instance
+# Leave empty if using convert-ova-isolated.sh (it auto-detects)
+oci_availability_domain = ""
+
+# ========================================================================================
+# Subtenant Sharing (Optional)
+# ========================================================================================
+# Compartment OCID to share the final image with
+# Leave empty to skip sharing
+
+share_with_compartment_ocid = ""
+
+# ========================================================================================
+# Image Configuration
+# ========================================================================================
+
+# Display name for the final OCI image (base name without version)
+# Final name will be: {display_name}-{version}-{timestamp}
+# Example: "MyApp" with version "2.1.0" => "MyApp-2.1.0-20241127-123456"
+image_display_name = "Hardened-OVA-Import"
+
+# Software/image version (appended to display name)
+# Example: "9.1", "2.0.0", "v1.5"
+image_version = ""
+
+# Operating system metadata
+image_os_name    = "Debian"
+image_os_version = "12"
+
+# Tags for the image
+image_tags = {
+  "Environment" = "Production"
+  "Hardening"   = "CIS-L1"
+  "Source"      = "OVA-Import"
+}
+
+# ========================================================================================
+# Build Configuration
+# ========================================================================================
+
+# Shape for the temporary build instance
+build_shape = "VM.Standard.E4.Flex"
+
+# OCPUs for flex shape
+build_ocpus = 2
+
+# Memory in GB for flex shape
+build_memory_gb = 8
+
+# SSH username for the source OVA (must exist in the image)
+ssh_username = "root"
+
+# SSH password (if password auth is enabled in the OVA)
+# Leave empty if using key-based auth
+ssh_password = ""
+
+# Path to SSH private key (if key-based auth)
+ssh_private_key_file = ""
+
+# ========================================================================================
+# SSH Authorized Keys Configuration
+# ========================================================================================
+# This section configures SSH key-based authentication for the built image.
+#
+# WHY USE SSH KEYS:
+#   - More secure than password authentication
+#   - Allows passwordless SSH access to instances launched from this image
+#   - Keys can be rotated and managed centrally
+#   - Required when password auth is disabled after CIS hardening
+#
+# HOW IT WORKS:
+#   1. During the Packer build, the specified public keys are added to the
+#      authorized_keys file for each configured user
+#   2. User accounts are created automatically if they don't exist (optional)
+#   3. Proper permissions are set (700 for .ssh dir, 600 for authorized_keys)
+#   4. After the image is built, you can SSH using: ssh -i ~/.ssh/id_rsa user@instance-ip
+#
+# HOW TO GET YOUR PUBLIC KEY:
+#   - Linux/Mac: cat ~/.ssh/id_rsa.pub
+#   - Windows: type %USERPROFILE%\.ssh\id_rsa.pub
+#   - If you don't have a key: ssh-keygen -t rsa -b 4096 -C "your@email.com"
+#
+# SECURITY NOTES:
+#   - Only add public keys (.pub files), NEVER private keys
+#   - Each key should be on a single line (no line breaks within the key)
+#   - You can add multiple keys for different team members
+#   - Keys are checked for duplicates to prevent repeated entries
+# ========================================================================================
+
+ssh_authorized_keys = [
+  # Add your SSH public keys here - one complete key per line, enclosed in quotes
+  # Each key typically starts with: ssh-rsa, ssh-ed25519, ecdsa-sha2-nistp256, etc.
+  #
+  # Example RSA key (4096-bit):
+  # "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC+ZRDMEbfUkD/Nbe/z/S4BQ4SreXhSZVGHAenPNaFTZQgq8F9Eor6Zw7WNPTOYr01XKk84WetxZhElaNpVW34gjbDsrPINlfAlNEIJqdJTdiIP0ZqU3IA9PiK8j913ocEEEB3uWJgISbBm/0aaRf2qacmbLHdwGU/TVOqAz5af... user@example.com",
+  #
+  # Example Ed25519 key (recommended - smaller, faster, more secure):
+  # "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPM4pLbzxXqH2MqDAcdRnj5lSQ8x3Xzq9mIRoOkbWm2Q admin@company.com"
+]
+
+# ========================================================================================
+# SSH Users Configuration
+# ========================================================================================
+# List of user accounts to configure SSH keys for.
+#
+# IMPORTANT: If a user doesn't exist on the system:
+#   - If ssh_create_users = true: The user will be created with a home directory
+#   - If ssh_create_users = false: The user will be skipped with a warning
+#
+# For each user:
+#   - Their .ssh directory will be created with proper permissions (mode 700)
+#   - authorized_keys file will be created/updated (mode 600)
+#   - Keys are appended (not replaced) to preserve existing keys
+#
+# Common configurations:
+#   ["root"]                    - Root only (default)
+#   ["root", "admin"]           - Root + admin user
+#   ["root", "deploy", "ops"]   - Multiple users for different access levels
+# ========================================================================================
+
+ssh_authorized_keys_users = ["root"]
+
+# ========================================================================================
+# Automatic User Creation
+# ========================================================================================
+# When enabled (true), non-root users listed in ssh_authorized_keys_users will be
+# automatically created if they don't exist on the system.
+#
+# Created users will:
+#   - Have a home directory at /home/<username>
+#   - Use /bin/bash as their default shell
+#   - Be added to sudo group (Debian) or wheel group (RHEL) for admin access
+#
+# Set to false if:
+#   - You only want to configure SSH for existing users
+#   - You have a custom user provisioning process
+#   - You're configuring SSH for system accounts that should already exist
+# ========================================================================================
+
+ssh_create_users = true
+
+# ========================================================================================
+# Hardening Configuration
+# ========================================================================================
+
+# CIS hardening level: "1" (Level 1) or "2" (Level 2)
+cis_level = "1"
+
+# Skip specific CIS controls (comma-separated control IDs)
+# Example: "1.1.1.1,1.1.1.2,5.2.1"
+cis_skip_controls = ""
+
+# Additional packages to remove during hardening
+packages_to_remove = "telnet,rsh-client,rsh-server"
+
+# Additional packages to install
+packages_to_install = "aide,auditd,rsyslog"

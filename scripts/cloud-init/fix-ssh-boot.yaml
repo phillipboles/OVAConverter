@@ -1,0 +1,184 @@
+#cloud-config
+# ========================================================================================
+# OVA to OCI Converter - SSH Fix Cloud-Init
+# ========================================================================================
+# This cloud-init script runs at first boot to ensure SSH is accessible.
+# It fixes common issues that prevent Packer from connecting to imported OVA images.
+#
+# What it does:
+#   1. Configures network interfaces for DHCP
+#   2. Installs SSH server if not present
+#   3. Enables and starts SSH service
+#   4. Configures SSH to allow root login with password
+#   5. Disables or configures firewall to allow SSH
+#   6. Sets up predictable network interface names
+# ========================================================================================
+
+# Run commands early in boot sequence
+bootcmd:
+  # Ensure network interfaces come up with DHCP
+  - |
+    for iface in $(ls /sys/class/net/ | grep -v lo); do
+      if ! ip addr show "$iface" | grep -q 'inet '; then
+        dhclient "$iface" 2>/dev/null || dhcpcd "$iface" 2>/dev/null || true
+      fi
+    done
+
+# Run these commands after boot
+runcmd:
+  # ==================================================================================
+  # Phase 1: Network Configuration
+  # ==================================================================================
+  - echo "=== Cloud-Init SSH Fix: Phase 1 - Network Configuration ==="
+
+  # Wait for network to be ready
+  - |
+    for i in $(seq 1 30); do
+      if ip route | grep -q default; then
+        echo "Network is ready"
+        break
+      fi
+      echo "Waiting for network... ($i/30)"
+      sleep 2
+    done
+
+  # Configure DHCP for all interfaces (handles OCI's network interface naming)
+  - |
+    for iface in $(ls /sys/class/net/ | grep -v lo); do
+      echo "Configuring interface: $iface"
+      # Try to get DHCP lease if no IP assigned
+      if ! ip addr show "$iface" | grep -q 'inet '; then
+        dhclient "$iface" 2>/dev/null || dhcpcd "$iface" 2>/dev/null || true
+      fi
+    done
+
+  # ==================================================================================
+  # Phase 2: SSH Installation
+  # ==================================================================================
+  - echo "=== Cloud-Init SSH Fix: Phase 2 - SSH Installation ==="
+
+  # Install SSH if not present (Debian/Ubuntu)
+  - |
+    if command -v apt-get &>/dev/null; then
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -y || true
+      apt-get install -y openssh-server || true
+    fi
+
+  # Install SSH if not present (RHEL/CentOS)
+  - |
+    if command -v yum &>/dev/null && ! command -v apt-get &>/dev/null; then
+      yum install -y openssh-server || true
+    fi
+
+  # Install SSH if not present (Alpine)
+  - |
+    if command -v apk &>/dev/null; then
+      apk add --no-cache openssh || true
+    fi
+
+  # ==================================================================================
+  # Phase 3: SSH Configuration
+  # ==================================================================================
+  - echo "=== Cloud-Init SSH Fix: Phase 3 - SSH Configuration ==="
+
+  # Backup original sshd_config
+  - cp /etc/ssh/sshd_config /etc/ssh/sshd_config.backup 2>/dev/null || true
+
+  # Enable root login with password
+  - sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+  - sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+  - sed -i 's/^#*ChallengeResponseAuthentication.*/ChallengeResponseAuthentication no/' /etc/ssh/sshd_config
+  - sed -i 's/^#*UsePAM.*/UsePAM yes/' /etc/ssh/sshd_config
+
+  # Ensure these settings exist if they weren't in the file
+  - |
+    if ! grep -q "^PermitRootLogin" /etc/ssh/sshd_config; then
+      echo "PermitRootLogin yes" >> /etc/ssh/sshd_config
+    fi
+  - |
+    if ! grep -q "^PasswordAuthentication" /etc/ssh/sshd_config; then
+      echo "PasswordAuthentication yes" >> /etc/ssh/sshd_config
+    fi
+
+  # Generate host keys if missing
+  - ssh-keygen -A 2>/dev/null || true
+
+  # ==================================================================================
+  # Phase 4: Firewall Configuration
+  # ==================================================================================
+  - echo "=== Cloud-Init SSH Fix: Phase 4 - Firewall Configuration ==="
+
+  # Disable UFW or allow SSH
+  - |
+    if command -v ufw &>/dev/null; then
+      ufw allow 22/tcp || true
+      ufw allow ssh || true
+      # Don't disable entirely, just ensure SSH is allowed
+    fi
+
+  # Configure iptables to allow SSH
+  - |
+    if command -v iptables &>/dev/null; then
+      # Insert rule at beginning to ensure it takes precedence
+      iptables -I INPUT -p tcp --dport 22 -j ACCEPT 2>/dev/null || true
+      # Also allow established connections
+      iptables -I INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
+    fi
+
+  # Configure firewalld if present
+  - |
+    if command -v firewall-cmd &>/dev/null && systemctl is-active firewalld &>/dev/null; then
+      firewall-cmd --permanent --add-service=ssh || true
+      firewall-cmd --reload || true
+    fi
+
+  # Configure nftables if present
+  - |
+    if command -v nft &>/dev/null; then
+      nft add rule inet filter input tcp dport 22 accept 2>/dev/null || true
+    fi
+
+  # ==================================================================================
+  # Phase 5: Service Activation
+  # ==================================================================================
+  - echo "=== Cloud-Init SSH Fix: Phase 5 - Service Activation ==="
+
+  # Enable and start SSH service (try multiple service names)
+  - systemctl unmask ssh sshd 2>/dev/null || true
+  - systemctl enable ssh 2>/dev/null || systemctl enable sshd 2>/dev/null || true
+  - systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || service ssh restart 2>/dev/null || service sshd restart 2>/dev/null || true
+
+  # Verify SSH is running
+  - |
+    sleep 2
+    if systemctl is-active ssh &>/dev/null || systemctl is-active sshd &>/dev/null; then
+      echo "SSH service is running"
+    else
+      echo "WARNING: SSH service may not be running properly"
+      # Try one more time
+      systemctl start ssh 2>/dev/null || systemctl start sshd 2>/dev/null || true
+    fi
+
+  # Final verification
+  - |
+    if ss -tlnp | grep -q ':22 '; then
+      echo "SUCCESS: SSH is listening on port 22"
+    else
+      echo "WARNING: SSH may not be listening on port 22"
+      # Show network status for debugging
+      ip addr
+      ss -tlnp
+    fi
+
+  - echo "=== Cloud-Init SSH Fix: Complete ==="
+
+# Write a marker file to indicate cloud-init ran
+write_files:
+  - path: /var/run/cloud-init-ssh-fix-complete
+    content: |
+      SSH fix cloud-init completed at: $(date)
+    permissions: '0644'
+
+# Final message
+final_message: "Cloud-init SSH fix completed after $UPTIME seconds"
